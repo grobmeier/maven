@@ -115,6 +115,31 @@ class RootAggregatorExecutionPlanTest {
     }
 
     @Test
+    void defersExplicitAfterSiteAggregatorOnlyForSequentialSite() {
+        MojoExecution collector =
+                execution("collector", "after:site", true, "after:site", MojoExecution.Source.LIFECYCLE);
+        MojoExecution ordinary =
+                execution("ordinary", "after:site", false, "after:site", MojoExecution.Source.LIFECYCLE);
+        MavenExecutionPlan complete = plan(List.of(collector, ordinary));
+        TaskSegment site = new TaskSegment(false, new LifecycleTask("site"));
+
+        RootAggregatorExecutionPlan result = RootAggregatorExecutionPlan.partition(session, root, site, complete);
+        assertEquals(List.of(collector), result.getDeferredExecutions());
+        assertEquals(List.of(ordinary), result.getProjectExecutions());
+
+        TaskSegment deploy = new TaskSegment(false, new LifecycleTask("site-deploy"));
+        assertTrue(RootAggregatorExecutionPlan.partition(session, root, deploy, complete)
+                .getDeferredExecutions()
+                .isEmpty());
+
+        request.setBuilderId("multithreaded");
+        request.setDegreeOfConcurrency(2);
+        assertTrue(RootAggregatorExecutionPlan.partition(session, root, site, complete)
+                .getDeferredExecutions()
+                .isEmpty());
+    }
+
+    @Test
     void doesNotTreatASelectedChildAsTheInvocationRoot() {
         MojoExecution aggregate =
                 execution("aggregate", "after:all", true, "after:all", MojoExecution.Source.LIFECYCLE);

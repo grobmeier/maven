@@ -37,8 +37,6 @@ import org.apache.maven.project.MavenProject;
  * <strong>NOTE:</strong> This class is not part of any public API.
  */
 public final class RootAggregatorExecutionPlan {
-    private static final String AFTER_ALL = "after:all";
-
     private final MavenProject project;
     private final TaskSegment taskSegment;
     private final List<Task> tasks;
@@ -69,8 +67,8 @@ public final class RootAggregatorExecutionPlan {
 
         String builderId = session.getRequest().getBuilderId();
         int workers = session.getRequest().getDegreeOfConcurrency();
-        boolean legacyBuilder = ("singlethreaded".equals(builderId) && workers == 1)
-                || ("multithreaded".equals(builderId) && workers > 1);
+        boolean sequentialBuilder = "singlethreaded".equals(builderId) && workers == 1;
+        boolean legacyBuilder = sequentialBuilder || ("multithreaded".equals(builderId) && workers > 1);
         // A selected child can be the top-level fallback without being the invocation's execution root.
         boolean eligibleContext = project.isExecutionRoot()
                 && project == session.getTopLevelProject()
@@ -82,7 +80,7 @@ public final class RootAggregatorExecutionPlan {
         List<MojoExecution> projectExecutions = new ArrayList<>();
         List<MojoExecution> deferredExecutions = new ArrayList<>();
         for (MojoExecution execution : completePlan.getMojoExecutions()) {
-            if (eligibleContext && isExplicitRootAggregator(project, execution)) {
+            if (eligibleContext && isExplicitRootAggregator(project, execution, sequentialBuilder, taskSegment)) {
                 deferredExecutions.add(execution);
             } else {
                 projectExecutions.add(execution);
@@ -92,9 +90,20 @@ public final class RootAggregatorExecutionPlan {
                 project, taskSegment, completePlan, projectExecutions, deferredExecutions);
     }
 
-    private static boolean isExplicitRootAggregator(MavenProject project, MojoExecution execution) {
+    static boolean isDeferredPhase(String phase, boolean sequentialBuilder, TaskSegment taskSegment) {
+        // Deferring after:site during site-deploy could move a collector past deployment.
+        return "after:all".equals(phase)
+                || ("after:site".equals(phase)
+                        && sequentialBuilder
+                        && taskSegment.getTasks().size() == 1
+                        && "site".equals(taskSegment.getTasks().get(0).getValue()));
+    }
+
+    private static boolean isExplicitRootAggregator(
+            MavenProject project, MojoExecution execution, boolean sequentialBuilder, TaskSegment taskSegment) {
+        String phase = execution.getLifecyclePhase();
         if (execution.getSource() != MojoExecution.Source.LIFECYCLE
-                || !AFTER_ALL.equals(execution.getLifecyclePhase())) {
+                || !isDeferredPhase(phase, sequentialBuilder, taskSegment)) {
             return false;
         }
         if (!Objects.requireNonNull(
@@ -107,7 +116,7 @@ public final class RootAggregatorExecutionPlan {
             if (plugin.getKey().equals(execution.getPlugin().getKey())) {
                 return plugin.getExecutions().stream()
                         .anyMatch(binding -> Objects.equals(binding.getId(), execution.getExecutionId())
-                                && AFTER_ALL.equals(binding.getPhase())
+                                && phase.equals(binding.getPhase())
                                 && binding.getGoals().contains(execution.getGoal()));
             }
         }

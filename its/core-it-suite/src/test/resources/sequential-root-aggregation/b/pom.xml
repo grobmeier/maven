@@ -35,7 +35,7 @@ under the License.
         <executions>
           <execution>
             <id>contribute</id>
-            <phase>package</phase>
+            <phase>${contributionPhase}</phase>
             <goals>
               <goal>touch</goal>
             </goals>
