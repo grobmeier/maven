@@ -18,6 +18,7 @@
  */
 package org.apache.maven.it;
 
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -42,6 +43,26 @@ class MavenITSequentialRootAggregationTest extends AbstractMavenIntegrationTestC
         assertTrue(Files.isRegularFile(reactor.resolve("target/aggregate.jar")));
         assertFalse(Files.exists(reactor.resolve("a/target/aggregate-observed.txt")));
         assertFalse(Files.exists(reactor.resolve("b/target/aggregate-observed.txt")));
+    }
+
+    @Test
+    void aggregatesAfterSuccessfulChildSites() throws Exception {
+        Path reactor = prepareReactor();
+        Verifier verifier = newVerifier(reactor);
+        verifier.addCliArguments("--builder", "singlethreaded", "-T1", "--fail-fast", "-Psite-aggregation", "site");
+        verifier.execute();
+        verifier.verifyErrorFreeLog();
+
+        assertEquals("a=true b=true aa=false", Files.readString(reactor.resolve("target/aggregate-observed.txt")));
+        assertEquals(
+                1,
+                verifier.loadLogLines().stream()
+                        .filter(line -> line.contains(":aggregate (aggregate) @ "))
+                        .count());
+        try (var archive = FileSystems.newFileSystem(reactor.resolve("target/aggregate.jar"))) {
+            assertEquals("a", Files.readString(archive.getPath("/a/target/touched.txt")));
+            assertEquals("b", Files.readString(archive.getPath("/b/target/touched.txt")));
+        }
     }
 
     @Test

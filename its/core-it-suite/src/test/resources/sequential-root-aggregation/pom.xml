@@ -24,6 +24,8 @@ under the License.
   <version>1.0-SNAPSHOT</version>
   <packaging>pom</packaging>
   <properties>
+    <aggregationPhase>after:all</aggregationPhase>
+    <contributionPhase>package</contributionPhase>
     <verificationFailure>none</verificationFailure>
   </properties>
   <modules>
@@ -54,7 +56,7 @@ under the License.
           </execution>
           <execution>
             <id>aggregate</id>
-            <phase>after:all</phase>
+            <phase>${aggregationPhase}</phase>
             <goals>
               <goal>aggregate</goal>
             </goals>
@@ -63,4 +65,34 @@ under the License.
       </plugin>
     </plugins>
   </build>
+  <profiles>
+    <profile>
+      <id>site-aggregation</id>
+      <properties>
+        <aggregationPhase>after:site</aggregationPhase>
+        <contributionPhase>site</contributionPhase>
+      </properties>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.its.mng13763</groupId>
+            <artifactId>aggregator-probe-maven-plugin</artifactId>
+            <configuration>
+              <archiveContributions>true</archiveContributions>
+            </configuration>
+          </plugin>
+          <plugin>
+            <artifactId>maven-site-plugin</artifactId>
+            <version>0.1-stub-SNAPSHOT</version>
+            <executions>
+              <execution>
+                <id>default-site</id>
+                <phase>none</phase>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

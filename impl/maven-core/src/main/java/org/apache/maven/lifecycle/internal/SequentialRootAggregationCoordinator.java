@@ -67,8 +67,9 @@ public class SequentialRootAggregationCoordinator {
                 && projectBuilds.get(0).getTaskSegment() == segment
                 && root.getBuildPlugins().stream()
                         .flatMap(plugin -> plugin.getExecutions().stream())
-                        .anyMatch(execution -> "after:all".equals(execution.getPhase())
-                                && !execution.getGoals().isEmpty());
+                        .anyMatch(execution ->
+                                RootAggregatorExecutionPlan.isDeferredPhase(execution.getPhase(), true, segment)
+                                        && !execution.getGoals().isEmpty());
     }
 
     void build(
