@@ -776,11 +776,14 @@ public class BuildPlanExecutor {
                     // An after:all hook can run for cleanup even when earlier work failed.
                     // Run its cleanup goals, but suppress aggregation unless the required work succeeded.
                     boolean skipAggregation = (AFTER + ALL).equals(step.name)
-                            && executions.stream().anyMatch(execution -> execution.getMojoDescriptor().isAggregator())
+                            && executions.stream()
+                                    .anyMatch(execution ->
+                                            execution.getMojoDescriptor().isAggregator())
                             && !aggregationWorkSucceeded(step);
                     if (skipAggregation) {
                         executions = executions.stream()
-                                .filter(execution -> !execution.getMojoDescriptor().isAggregator())
+                                .filter(execution ->
+                                        !execution.getMojoDescriptor().isAggregator())
                                 .toList();
                     }
                     if (!executions.isEmpty()) {

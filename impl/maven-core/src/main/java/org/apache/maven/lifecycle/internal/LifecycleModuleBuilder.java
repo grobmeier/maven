@@ -86,7 +86,7 @@ public class LifecycleModuleBuilder {
         buildProject(session, rootSession, reactorContext, currentProject, taskSegment, false);
     }
 
-    DeferredRootBuild buildProjectWithDeferredRootAggregators(
+    public DeferredRootBuild buildProjectWithDeferredRootAggregators(
             MavenSession session, ReactorContext reactorContext, MavenProject project, TaskSegment taskSegment) {
         return buildProjectWithDeferredRootAggregators(session, session, reactorContext, project, taskSegment);
     }
@@ -178,7 +178,7 @@ public class LifecycleModuleBuilder {
         return null;
     }
 
-    void completeDeferredRootProject(
+    public void completeDeferredRootProject(
             MavenSession session,
             ReactorContext reactorContext,
             DeferredRootBuild deferred,

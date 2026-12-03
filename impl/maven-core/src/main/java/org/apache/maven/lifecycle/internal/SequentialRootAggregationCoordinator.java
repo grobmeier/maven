@@ -29,8 +29,6 @@ import java.util.concurrent.ExecutionException;
 import org.apache.maven.execution.BuildSuccess;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.lifecycle.internal.builder.Builder;
-import org.apache.maven.lifecycle.internal.builder.singlethreaded.SingleThreadedBuilder;
-import org.apache.maven.project.MavenProject;
 
 /** Coordinates ordinary root work, selected projects, and deferred root aggregators in the single-threaded builder. */
 @Named
@@ -41,35 +39,6 @@ public class SequentialRootAggregationCoordinator {
     @Inject
     public SequentialRootAggregationCoordinator(LifecycleModuleBuilder lifecycleModuleBuilder) {
         this.lifecycleModuleBuilder = lifecycleModuleBuilder;
-    }
-
-    boolean canDefer(
-            MavenSession session, Builder builder, ProjectBuildList projectBuilds, List<TaskSegment> taskSegments) {
-        if (!(builder instanceof SingleThreadedBuilder)
-                || !"singlethreaded".equals(session.getRequest().getBuilderId())
-                || session.getRequest().getDegreeOfConcurrency() != 1
-                || taskSegments.size() != 1) {
-            return false;
-        }
-
-        TaskSegment segment = taskSegments.get(0);
-        // Multiple lifecycle tasks and CLI segments retain their existing execution order.
-        if (segment.isAggregating()
-                || segment.getTasks().size() != 1
-                || !(segment.getTasks().get(0) instanceof LifecycleTask)) {
-            return false;
-        }
-
-        MavenProject root = session.getTopLevelProject();
-        return root != null
-                && root.isExecutionRoot()
-                && projectBuilds.get(0).getProject() == root
-                && projectBuilds.get(0).getTaskSegment() == segment
-                && root.getBuildPlugins().stream()
-                        .flatMap(plugin -> plugin.getExecutions().stream())
-                        .anyMatch(execution ->
-                                RootAggregatorExecutionPlan.isDeferredPhase(execution.getPhase(), true, segment)
-                                        && !execution.getGoals().isEmpty());
     }
 
     void build(

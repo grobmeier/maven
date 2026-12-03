@@ -22,8 +22,11 @@ import javax.inject.Inject;
 import javax.inject.Named;
 import javax.inject.Singleton;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
 
+import org.apache.maven.execution.BuildSuccess;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.lifecycle.internal.LifecycleModuleBuilder;
 import org.apache.maven.lifecycle.internal.ProjectBuildList;
@@ -54,18 +57,49 @@ public class SingleThreadedBuilder implements Builder {
             ReactorContext reactorContext,
             ProjectBuildList projectBuilds,
             List<TaskSegment> taskSegments,
-            ReactorBuildStatus reactorBuildStatus) {
-        for (TaskSegment taskSegment : taskSegments) {
-            for (ProjectSegment projectBuild : projectBuilds.getByTaskSegment(taskSegment)) {
-                try {
-                    lifecycleModuleBuilder.buildProject(
-                            session, reactorContext, projectBuild.getProject(), taskSegment);
-                    if (reactorBuildStatus.isHalted()) {
-                        break;
+            ReactorBuildStatus reactorBuildStatus)
+            throws ExecutionException, InterruptedException {
+        ProjectSegment root = projectBuilds.get(0);
+        LifecycleModuleBuilder.DeferredRootBuild deferred;
+        try {
+            deferred = lifecycleModuleBuilder.buildProjectWithDeferredRootAggregators(
+                    session, reactorContext, root.getProject(), root.getTaskSegment());
+        } catch (RuntimeException e) {
+            // The module builder already records the failure and halts the reactor.
+            return;
+        }
+
+        List<ProjectSegment> remaining = new ArrayList<>();
+        for (int i = 1; i < projectBuilds.size(); i++) {
+            remaining.add(projectBuilds.get(i));
+        }
+        if (!reactorContext.getReactorBuildStatus().isHalted()) {
+            for (TaskSegment taskSegment : taskSegments) {
+                for (ProjectSegment projectBuild : projectBuilds.getByTaskSegment(taskSegment)) {
+                    try {
+                        lifecycleModuleBuilder.buildProject(
+                                session, reactorContext, projectBuild.getProject(), taskSegment);
+                        if (reactorBuildStatus.isHalted()) {
+                            break;
+                        }
+                    } catch (Exception e) {
+                        break; // Why are we just ignoring this exception? Are exceptions are being used for flow
+                        // control
                     }
-                } catch (Exception e) {
-                    break; // Why are we just ignoring this exception? Are exceptions are being used for flow control
                 }
+            }
+        }
+        if (deferred != null) {
+            // Build summaries also catch failed or skipped work when fail-never masks exceptions.
+            boolean requiredWorkSucceeded = !session.getResult().hasExceptions()
+                    && remaining.stream()
+                            .allMatch(project ->
+                                    session.getResult().getBuildSummary(project.getProject()) instanceof BuildSuccess);
+            try {
+                lifecycleModuleBuilder.completeDeferredRootProject(
+                        session, reactorContext, deferred, requiredWorkSucceeded);
+            } catch (RuntimeException e) {
+                // Preserve normal module failure handling without adding the same exception twice.
             }
         }
     }

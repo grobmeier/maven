@@ -124,11 +124,15 @@ public class DefaultLifecycleStarter implements LifecycleStarter {
                         "Using the %s implementation with a thread count of %d",
                         builder.getClass().getSimpleName(), degreeOfConcurrency));
             }
-            if (rootAggregationCoordinator.canDefer(session, builder, projectBuilds, taskSegments)) {
+            builder.build(session, reactorContext, projectBuilds, taskSegments, reactorBuildStatus);
+            /*
+            // TODO: Single Thread Builder
+            if (canDefer(session, builder, projectBuilds, taskSegments)) {
                 rootAggregationCoordinator.build(session, reactorContext, projectBuilds, taskSegments, builder);
             } else {
+                //TODO: Multi Thread Builder
                 builder.build(session, reactorContext, projectBuilds, taskSegments, reactorBuildStatus);
-            }
+            } */
 
         } catch (Exception e) {
             result.addException(e);
