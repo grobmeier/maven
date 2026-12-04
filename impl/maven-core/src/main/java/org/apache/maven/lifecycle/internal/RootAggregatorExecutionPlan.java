@@ -90,7 +90,7 @@ public final class RootAggregatorExecutionPlan {
                 project, taskSegment, completePlan, projectExecutions, deferredExecutions);
     }
 
-    static boolean isDeferredPhase(String phase, boolean sequentialBuilder, TaskSegment taskSegment) {
+    public static boolean isDeferredPhase(String phase, boolean sequentialBuilder, TaskSegment taskSegment) {
         // Deferring after:site during site-deploy could move a collector past deployment.
         return "after:all".equals(phase)
                 || ("after:site".equals(phase)

@@ -22,24 +22,30 @@ import javax.inject.Inject;
 import javax.inject.Named;
 import javax.inject.Singleton;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ExecutionException;
+import java.util.stream.StreamSupport;
 
 import org.apache.maven.execution.BuildSuccess;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.lifecycle.internal.LifecycleModuleBuilder;
+import org.apache.maven.lifecycle.internal.LifecycleModuleBuilder.DeferredRootBuild;
+import org.apache.maven.lifecycle.internal.LifecycleTask;
 import org.apache.maven.lifecycle.internal.ProjectBuildList;
 import org.apache.maven.lifecycle.internal.ProjectSegment;
 import org.apache.maven.lifecycle.internal.ReactorBuildStatus;
 import org.apache.maven.lifecycle.internal.ReactorContext;
+import org.apache.maven.lifecycle.internal.RootAggregatorExecutionPlan;
 import org.apache.maven.lifecycle.internal.TaskSegment;
 import org.apache.maven.lifecycle.internal.builder.Builder;
+import org.apache.maven.project.MavenProject;
 
 /**
  * <p>
  * A {@link Builder} encapsulates a strategy for building a set of Maven projects. The default strategy in Maven builds
  * the projects serially, but a {@link Builder} can employ any type of concurrency model to build the projects.
+ * <p>
+ * If the reactor root binds root aggregators to a deferred phase, the root is built in two halves: its ordinary work
+ * before all other projects, its deferred aggregators after them.
  */
 @Named("singlethreaded")
 @Singleton
@@ -57,25 +63,28 @@ public class SingleThreadedBuilder implements Builder {
             ReactorContext reactorContext,
             ProjectBuildList projectBuilds,
             List<TaskSegment> taskSegments,
-            ReactorBuildStatus reactorBuildStatus)
-            throws ExecutionException, InterruptedException {
-        ProjectSegment root = projectBuilds.get(0);
-        LifecycleModuleBuilder.DeferredRootBuild deferred;
-        try {
-            deferred = lifecycleModuleBuilder.buildProjectWithDeferredRootAggregators(
-                    session, reactorContext, root.getProject(), root.getTaskSegment());
-        } catch (RuntimeException e) {
-            // The module builder already records the failure and halts the reactor.
-            return;
+            ReactorBuildStatus reactorBuildStatus) {
+        // The root segment whose aggregators are deferred, or null for an ordinary build.
+        ProjectSegment deferredRoot = canDefer(session, projectBuilds, taskSegments) ? projectBuilds.get(0) : null;
+        DeferredRootBuild deferred = null;
+        if (deferredRoot != null) {
+            try {
+                deferred = lifecycleModuleBuilder.buildProjectWithDeferredRootAggregators(
+                        session, reactorContext, deferredRoot.getProject(), deferredRoot.getTaskSegment());
+            } catch (RuntimeException e) {
+                // The module builder already records the failure and halts the reactor.
+                return;
+            }
         }
 
-        List<ProjectSegment> remaining = new ArrayList<>();
-        for (int i = 1; i < projectBuilds.size(); i++) {
-            remaining.add(projectBuilds.get(i));
-        }
-        if (!reactorContext.getReactorBuildStatus().isHalted()) {
+        // If the ordinary root work halted the reactor, no other project starts.
+        if (deferredRoot == null || !reactorBuildStatus.isHalted()) {
             for (TaskSegment taskSegment : taskSegments) {
                 for (ProjectSegment projectBuild : projectBuilds.getByTaskSegment(taskSegment)) {
+                    if (projectBuild == deferredRoot) {
+                        // Already built above; its deferred aggregators complete below.
+                        continue;
+                    }
                     try {
                         lifecycleModuleBuilder.buildProject(
                                 session, reactorContext, projectBuild.getProject(), taskSegment);
@@ -83,18 +92,21 @@ public class SingleThreadedBuilder implements Builder {
                             break;
                         }
                     } catch (Exception e) {
-                        break; // Why are we just ignoring this exception? Are exceptions are being used for flow
-                        // control
+                        // buildProject() has already recorded the failure and updated the reactor build status
+                        // through BuilderCommon.handleBuildError(); it only rethrows runtime exceptions and errors.
+                        break;
                     }
                 }
             }
         }
+
         if (deferred != null) {
             // Build summaries also catch failed or skipped work when fail-never masks exceptions.
             boolean requiredWorkSucceeded = !session.getResult().hasExceptions()
-                    && remaining.stream()
-                            .allMatch(project ->
-                                    session.getResult().getBuildSummary(project.getProject()) instanceof BuildSuccess);
+                    && StreamSupport.stream(projectBuilds.spliterator(), false)
+                            .filter(projectBuild -> projectBuild != deferredRoot)
+                            .allMatch(projectBuild -> session.getResult().getBuildSummary(projectBuild.getProject())
+                                    instanceof BuildSuccess);
             try {
                 lifecycleModuleBuilder.completeDeferredRootProject(
                         session, reactorContext, deferred, requiredWorkSucceeded);
@@ -102,5 +114,38 @@ public class SingleThreadedBuilder implements Builder {
                 // Preserve normal module failure handling without adding the same exception twice.
             }
         }
+    }
+
+    /**
+     * Tells whether the root aggregators of this build are deferred until all other projects are built. This is the
+     * case for a sequential build of one lifecycle task whose reactor root comes first and binds at least one goal to
+     * a deferred phase. Multiple tasks and command-line goals keep their existing execution order.
+     */
+    private static boolean canDefer(
+            MavenSession session, ProjectBuildList projectBuilds, List<TaskSegment> taskSegments) {
+        if (!"singlethreaded".equals(session.getRequest().getBuilderId())
+                || session.getRequest().getDegreeOfConcurrency() != 1
+                || taskSegments.size() != 1
+                || projectBuilds.isEmpty()) {
+            return false;
+        }
+
+        TaskSegment segment = taskSegments.get(0);
+        if (segment.isAggregating()
+                || segment.getTasks().size() != 1
+                || !(segment.getTasks().get(0) instanceof LifecycleTask)) {
+            return false;
+        }
+
+        MavenProject root = session.getTopLevelProject();
+        return root != null
+                && root.isExecutionRoot()
+                && projectBuilds.get(0).getProject() == root
+                && projectBuilds.get(0).getTaskSegment() == segment
+                && root.getBuildPlugins().stream()
+                        .flatMap(plugin -> plugin.getExecutions().stream())
+                        .anyMatch(execution ->
+                                RootAggregatorExecutionPlan.isDeferredPhase(execution.getPhase(), true, segment)
+                                        && !execution.getGoals().isEmpty());
     }
 }
