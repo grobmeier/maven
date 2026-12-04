@@ -20,9 +20,13 @@ package org.apache.maven.it;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -53,6 +57,55 @@ class MavenITmng13763ConcurrentAggregatorOrderingTest extends AbstractMavenInteg
         build(root, "package").execute();
         assertTrue(Files.exists(root.resolve("target/aggregate-observed.txt")));
         assertFalse(Files.exists(root.resolve("a/target/aggregate-observed.txt")));
+    }
+
+    @Test
+    void testInheritedRootHooksRunOnce() throws Exception {
+        assertEquals(
+                List.of("start:root", "contribute", "contribute", "finish:root"),
+                runInheritanceBuild("inheritance-on", false));
+    }
+
+    @Test
+    void testExplicitChildHooksStillRun() throws Exception {
+        List<String> executions = runInheritanceBuild("explicit-child-hooks", true);
+        assertEquals(
+                List.of("start:root", "start:a", "finish:a", "finish:root"),
+                executions.stream().filter(event -> !event.equals("contribute")).toList());
+    }
+
+    private List<String> runInheritanceBuild(String fixture, boolean declareChildHooks) throws Exception {
+        Path root = preparePlugin().resolve(fixture);
+        String hooks = execution("start", "before:all", "aggregate", "")
+                + execution("finish", "after:all", "aggregate", "");
+        project(
+                root,
+                "",
+                "<artifactId>root</artifactId><modules><module>a</module><module>b</module></modules>"
+                        + plugin(VERSION, "<inherited>true</inherited>", hooks));
+        for (String child : List.of("a", "b")) {
+            String executions = execution("contribute", "package", "touch", "");
+            if (declareChildHooks && child.equals("a")) {
+                executions += hooks;
+            }
+            project(
+                    root.resolve(child),
+                    parent("root", "../pom.xml"),
+                    "<artifactId>" + child + "</artifactId>" + plugin(VERSION, "", executions));
+        }
+
+        Verifier verifier = build(root, "package");
+        verifier.execute();
+        verifier.verifyErrorFreeLog();
+
+        assertEquals("a", Files.readString(root.resolve("a/target/touched.txt")));
+        assertEquals("b", Files.readString(root.resolve("b/target/touched.txt")));
+        Pattern executionHeader = Pattern.compile(":(?:aggregate|touch) \\((start|contribute|finish)\\) @ (\\S+) ---$");
+        return verifier.loadLogLines().stream()
+                .map(executionHeader::matcher)
+                .filter(Matcher::find)
+                .map(match -> match.group(1).equals("contribute") ? "contribute" : match.group(1) + ":" + match.group(2))
+                .toList();
     }
 
     @Test

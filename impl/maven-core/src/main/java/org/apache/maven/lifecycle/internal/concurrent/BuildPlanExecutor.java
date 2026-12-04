@@ -959,7 +959,10 @@ public class BuildPlanExecutor {
                         plan.step(project, resolvedPhase).ifPresent(n -> {
                             MojoExecution mojoExecution = new MojoExecution(mojoDescriptor, execution.getId());
                             mojoExecution.setLifecyclePhase(phase);
-                            if (requiresAggregation(n, mojoExecution)
+                            // Reactor-wide hooks keep their scheduling and share the inheritance check for aggregators.
+                            boolean sessionHook = resolvedPhase.equals(BEFORE + ALL) || resolvedPhase.equals(AFTER + ALL);
+                            if ((requiresAggregation(n, mojoExecution)
+                                            || (sessionHook && aggregatesChildren(mojoDescriptor)))
                                     && inheritedFromReactorAncestor(project, plugin, execution, goal, resolvedPhase)) {
                                 return;
                             }
