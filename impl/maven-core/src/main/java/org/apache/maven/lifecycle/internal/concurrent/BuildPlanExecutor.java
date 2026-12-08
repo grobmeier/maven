@@ -248,7 +248,7 @@ public class BuildPlanExecutor {
         return afterLinks != null && afterLinks.stream().anyMatch(link -> "CHILDREN".equals(link.getType()));
     }
 
-    private static boolean requiresDependencyOrdering(MojoDescriptor descriptor) {
+    static boolean requiresDependencyOrdering(MojoDescriptor descriptor) {
         if (descriptor.isV4Api()) {
             return !descriptor.getMojoDescriptorV4().getResolutions().isEmpty();
         }
@@ -810,44 +810,32 @@ public class BuildPlanExecutor {
                         // Run its cleanup goals, but suppress aggregation unless the required work succeeded.
                         boolean skipAggregation = (AFTER + ALL).equals(step.name)
                                 && executions.stream()
-                                        .anyMatch(execution -> execution.getMojoDescriptor().isAggregator())
+                                        .anyMatch(execution ->
+                                                execution.getMojoDescriptor().isAggregator())
                                 && !aggregationWorkSucceeded(step);
                         if (skipAggregation) {
                             executions = executions.stream()
-                                    .filter(execution -> !execution.getMojoDescriptor().isAggregator())
+                                    .filter(execution ->
+                                            !execution.getMojoDescriptor().isAggregator())
                                     .toList();
                         }
-                        // An after:all hook can run for cleanup even when earlier work failed.
-                    // Run its cleanup goals, but suppress aggregation unless the required work succeeded.
-                    boolean skipAggregation = (AFTER + ALL).equals(step.name)
-                            && executions.stream()
-                                    .anyMatch(execution ->
-                                            execution.getMojoDescriptor().isAggregator())
-                            && !aggregationWorkSucceeded(step);
-                    if (skipAggregation) {
-                        executions = executions.stream()
-                                .filter(execution ->
-                                        !execution.getMojoDescriptor().isAggregator())
-                                .toList();
-                    }
-                    if (!executions.isEmpty()) {
-                        attachToThread(step);
-                        clock.start();
-                        try {
-                            executions.forEach(mojoExecution -> {
-                                mojoExecutionConfigurator(mojoExecution).configure(step.project, mojoExecution, true);
-                                finalizeMojoConfiguration(mojoExecution);
-                            });
-                            mojoExecutor.execute(session, executions);
-                        } finally {
-                            clock.stop();}
+                        if (!executions.isEmpty()) {
+                            attachToThread(step);
+                            clock.start();
+                            try {
+                                executions.forEach(mojoExecution -> {
+                                    mojoExecutionConfigurator(mojoExecution)
+                                            .configure(step.project, mojoExecution, true);
+                                    finalizeMojoConfiguration(mojoExecution);
+                                });
+                                mojoExecutor.execute(session, executions);
+                            } finally {
+                                clock.stop();
+                            }
                         }
                         if (skipAggregation) {
                             step.status.compareAndSet(SCHEDULED, SKIPPED);
                         }
-                    if (skipAggregation) {
-                        step.status.compareAndSet(SCHEDULED, SKIPPED);
-                    }
                         break;
                 }
             } finally {
@@ -974,7 +962,8 @@ public class BuildPlanExecutor {
                             MojoExecution mojoExecution = new MojoExecution(mojoDescriptor, execution.getId());
                             mojoExecution.setLifecyclePhase(phase);
                             // Reactor-wide hooks keep their scheduling and share the inheritance check for aggregators.
-                            boolean sessionHook = resolvedPhase.equals(BEFORE + ALL) || resolvedPhase.equals(AFTER + ALL);
+                            boolean sessionHook =
+                                    resolvedPhase.equals(BEFORE + ALL) || resolvedPhase.equals(AFTER + ALL);
                             if ((requiresAggregation(n, mojoExecution)
                                             || (sessionHook && aggregatesChildren(mojoDescriptor)))
                                     && inheritedFromReactorAncestor(project, plugin, execution, goal, resolvedPhase)) {
