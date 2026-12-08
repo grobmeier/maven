@@ -411,8 +411,7 @@ class DefaultLifecycleStarterAggregationTest {
                     new BuildListCalculator(),
                     new LifecycleDebugLogger(),
                     segments,
-                    builders,
-                    new SequentialRootAggregationCoordinator(moduleBuilder));
+                    builders);
         }
 
         private static MavenProject project(String id, boolean executionRoot) {
