@@ -178,6 +178,36 @@ public class LifecycleModuleBuilder {
         return null;
     }
 
+    /**
+     * Completes the deferred root if all other projects of the build succeeded, see
+     * {@link #completeDeferredRootProject(MavenSession, MavenSession, ReactorContext, DeferredRootBuild, boolean)}.
+     */
+    public void completeDeferredRootProject(
+            MavenSession session,
+            ReactorContext reactorContext,
+            DeferredRootBuild deferred,
+            ProjectBuildList projectBuilds) {
+        completeDeferredRootProject(session, session, reactorContext, deferred, projectBuilds);
+    }
+
+    /**
+     * Completes the deferred root if all other projects of the build succeeded, see
+     * {@link #completeDeferredRootProject(MavenSession, MavenSession, ReactorContext, DeferredRootBuild, boolean)}.
+     */
+    public void completeDeferredRootProject(
+            MavenSession session,
+            MavenSession rootSession,
+            ReactorContext reactorContext,
+            DeferredRootBuild deferred,
+            ProjectBuildList projectBuilds) {
+        completeDeferredRootProject(
+                session,
+                rootSession,
+                reactorContext,
+                deferred,
+                requiredWorkSucceeded(rootSession, projectBuilds, deferred.plan.getProject()));
+    }
+
     public void completeDeferredRootProject(
             MavenSession session,
             ReactorContext reactorContext,
@@ -229,6 +259,65 @@ public class LifecycleModuleBuilder {
             session.setCurrentProject(previousProject);
             Thread.currentThread().setContextClassLoader(previousLoader);
         }
+    }
+
+    /**
+     * Finds the reactor root whose aggregators on a deferred phase run after all other projects of this build, so
+     * that a legacy builder builds it in two halves. This applies to a build of exactly one lifecycle task with the
+     * single-threaded builder, or with the multithreaded builder and more than one thread, when the execution root
+     * is the top-level project and binds at least one goal to a deferred phase. Multiple tasks and command-line
+     * goals keep their existing execution order.
+     *
+     * @param session the session of the build
+     * @param projectBuilds the projects of the build
+     * @param taskSegments the task segments of the build
+     * @return the root's segment, or {@code null} if no root aggregators are deferred
+     */
+    public ProjectSegment findDeferrableRoot(
+            MavenSession session, ProjectBuildList projectBuilds, List<TaskSegment> taskSegments) {
+        String builderId = session.getRequest().getBuilderId();
+        int workers = session.getRequest().getDegreeOfConcurrency();
+        boolean sequential = "singlethreaded".equals(builderId) && workers == 1;
+        boolean legacy = sequential || ("multithreaded".equals(builderId) && workers > 1);
+        if (!legacy || taskSegments.size() != 1 || projectBuilds.isEmpty()) {
+            return null;
+        }
+        TaskSegment segment = taskSegments.get(0);
+        if (segment.isAggregating()
+                || segment.getTasks().size() != 1
+                || !(segment.getTasks().get(0) instanceof LifecycleTask)) {
+            return null;
+        }
+        MavenProject root = session.getTopLevelProject();
+        if (root == null || !root.isExecutionRoot()) {
+            return null;
+        }
+        ProjectSegment rootSegment = projectBuilds.findByMavenProject(root);
+        // A sequential build runs the root first; that is only safe if no other project precedes it.
+        if (rootSegment == null
+                || rootSegment.getTaskSegment() != segment
+                || (sequential && projectBuilds.get(0) != rootSegment)) {
+            return null;
+        }
+        // Cheap pre-check on the model; which executions are actually deferred is decided by partition().
+        boolean bindsDeferredPhase = root.getBuildPlugins().stream()
+                .flatMap(plugin -> plugin.getExecutions().stream())
+                .anyMatch(execution ->
+                        RootAggregatorExecutionPlan.isDeferredPhase(execution.getPhase(), sequential, segment)
+                                && !execution.getGoals().isEmpty());
+        return bindsDeferredPhase ? rootSegment : null;
+    }
+
+    /**
+     * Tells whether all projects of the build except the root succeeded, so that the root's deferred aggregators may
+     * run. Build summaries also catch failed or skipped work when {@code --fail-never} masks exceptions.
+     */
+    private static boolean requiredWorkSucceeded(
+            MavenSession session, ProjectBuildList projectBuilds, MavenProject root) {
+        return !session.getResult().hasExceptions()
+                && projectBuilds.getProjects().stream()
+                        .filter(project -> project != root)
+                        .allMatch(project -> session.getResult().getBuildSummary(project) instanceof BuildSuccess);
     }
 
     public static final class DeferredRootBuild {

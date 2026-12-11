@@ -36,12 +36,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-import org.apache.maven.execution.BuildSuccess;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.lifecycle.internal.BuildThreadFactory;
 import org.apache.maven.lifecycle.internal.LifecycleModuleBuilder;
 import org.apache.maven.lifecycle.internal.LifecycleModuleBuilder.DeferredRootBuild;
-import org.apache.maven.lifecycle.internal.LifecycleTask;
 import org.apache.maven.lifecycle.internal.ProjectBuildList;
 import org.apache.maven.lifecycle.internal.ProjectSegment;
 import org.apache.maven.lifecycle.internal.ReactorBuildStatus;
@@ -96,7 +94,9 @@ public class MultiThreadedBuilder implements Builder {
         }
         ExecutorService executor = Executors.newFixedThreadPool(nThreads, new BuildThreadFactory());
         CompletionService<ProjectSegment> service = new ExecutorCompletionService<>(executor);
-        ProjectSegment rootSegment = deferredRootSegment(session, projectBuilds, taskSegments, parallel);
+        // The multithreaded builder only defers when it actually runs in parallel.
+        ProjectSegment rootSegment =
+                parallel ? lifecycleModuleBuilder.findDeferrableRoot(session, projectBuilds, taskSegments) : null;
         DeferredRoot root = rootSegment == null ? null : new DeferredRoot(rootSegment, new AtomicReference<>());
 
         for (TaskSegment taskSegment : taskSegments) {
@@ -123,32 +123,13 @@ public class MultiThreadedBuilder implements Builder {
         // Fail-fast can stop the completion loop before it receives the root's result.
         DeferredRootBuild deferred = root == null ? null : root.build().get();
         if (deferred != null) {
-            boolean requiredWorkSucceeded = !session.getResult().hasExceptions()
-                    && projectBuilds.getProjects().stream()
-                            .filter(project -> project != rootSegment.getProject())
-                            .allMatch(project -> session.getResult().getBuildSummary(project) instanceof BuildSuccess);
             try {
                 lifecycleModuleBuilder.completeDeferredRootProject(
-                        rootSegment.getSession(), session, reactorContext, deferred, requiredWorkSucceeded);
+                        rootSegment.getSession(), session, reactorContext, deferred, projectBuilds);
             } catch (RuntimeException e) {
                 // The module builder already reported the failure.
             }
         }
-    }
-
-    private ProjectSegment deferredRootSegment(
-            MavenSession session, ProjectBuildList projectBuilds, List<TaskSegment> taskSegments, boolean parallel) {
-        if (!parallel || !"multithreaded".equals(session.getRequest().getBuilderId()) || taskSegments.size() != 1) {
-            return null;
-        }
-        TaskSegment segment = taskSegments.get(0);
-        if (segment.isAggregating()
-                || segment.getTasks().size() != 1
-                || !(segment.getTasks().get(0) instanceof LifecycleTask)) {
-            return null;
-        }
-        MavenProject root = session.getTopLevelProject();
-        return root != null && root.isExecutionRoot() ? projectBuilds.findByMavenProject(root) : null;
     }
 
     private void multiThreadedProjectTaskSegmentBuild(

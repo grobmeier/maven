@@ -23,21 +23,16 @@ import javax.inject.Named;
 import javax.inject.Singleton;
 
 import java.util.List;
-import java.util.stream.StreamSupport;
 
-import org.apache.maven.execution.BuildSuccess;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.lifecycle.internal.LifecycleModuleBuilder;
 import org.apache.maven.lifecycle.internal.LifecycleModuleBuilder.DeferredRootBuild;
-import org.apache.maven.lifecycle.internal.LifecycleTask;
 import org.apache.maven.lifecycle.internal.ProjectBuildList;
 import org.apache.maven.lifecycle.internal.ProjectSegment;
 import org.apache.maven.lifecycle.internal.ReactorBuildStatus;
 import org.apache.maven.lifecycle.internal.ReactorContext;
-import org.apache.maven.lifecycle.internal.RootAggregatorExecutionPlan;
 import org.apache.maven.lifecycle.internal.TaskSegment;
 import org.apache.maven.lifecycle.internal.builder.Builder;
-import org.apache.maven.project.MavenProject;
 
 /**
  * <p>
@@ -65,7 +60,7 @@ public class SingleThreadedBuilder implements Builder {
             List<TaskSegment> taskSegments,
             ReactorBuildStatus reactorBuildStatus) {
         // The root segment whose aggregators are deferred, or null for an ordinary build.
-        ProjectSegment deferredRoot = canDefer(session, projectBuilds, taskSegments) ? projectBuilds.get(0) : null;
+        ProjectSegment deferredRoot = lifecycleModuleBuilder.findDeferrableRoot(session, projectBuilds, taskSegments);
         DeferredRootBuild deferred = null;
         if (deferredRoot != null) {
             try {
@@ -101,51 +96,11 @@ public class SingleThreadedBuilder implements Builder {
         }
 
         if (deferred != null) {
-            // Build summaries also catch failed or skipped work when fail-never masks exceptions.
-            boolean requiredWorkSucceeded = !session.getResult().hasExceptions()
-                    && StreamSupport.stream(projectBuilds.spliterator(), false)
-                            .filter(projectBuild -> projectBuild != deferredRoot)
-                            .allMatch(projectBuild -> session.getResult().getBuildSummary(projectBuild.getProject())
-                                    instanceof BuildSuccess);
             try {
-                lifecycleModuleBuilder.completeDeferredRootProject(
-                        session, reactorContext, deferred, requiredWorkSucceeded);
+                lifecycleModuleBuilder.completeDeferredRootProject(session, reactorContext, deferred, projectBuilds);
             } catch (RuntimeException e) {
                 // Preserve normal module failure handling without adding the same exception twice.
             }
         }
-    }
-
-    /**
-     * Tells whether the root aggregators of this build are deferred until all other projects are built. This is the
-     * case for a sequential build of one lifecycle task whose reactor root comes first and binds at least one goal to
-     * a deferred phase. Multiple tasks and command-line goals keep their existing execution order.
-     */
-    private static boolean canDefer(
-            MavenSession session, ProjectBuildList projectBuilds, List<TaskSegment> taskSegments) {
-        if (!"singlethreaded".equals(session.getRequest().getBuilderId())
-                || session.getRequest().getDegreeOfConcurrency() != 1
-                || taskSegments.size() != 1
-                || projectBuilds.isEmpty()) {
-            return false;
-        }
-
-        TaskSegment segment = taskSegments.get(0);
-        if (segment.isAggregating()
-                || segment.getTasks().size() != 1
-                || !(segment.getTasks().get(0) instanceof LifecycleTask)) {
-            return false;
-        }
-
-        MavenProject root = session.getTopLevelProject();
-        return root != null
-                && root.isExecutionRoot()
-                && projectBuilds.get(0).getProject() == root
-                && projectBuilds.get(0).getTaskSegment() == segment
-                && root.getBuildPlugins().stream()
-                        .flatMap(plugin -> plugin.getExecutions().stream())
-                        .anyMatch(execution ->
-                                RootAggregatorExecutionPlan.isDeferredPhase(execution.getPhase(), true, segment)
-                                        && !execution.getGoals().isEmpty());
     }
 }
