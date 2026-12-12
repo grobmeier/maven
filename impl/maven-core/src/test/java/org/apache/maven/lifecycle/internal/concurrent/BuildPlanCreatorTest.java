@@ -27,6 +27,7 @@ import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import org.apache.maven.internal.impl.DefaultLifecycleRegistry;
+import org.apache.maven.lifecycle.internal.ReactorHookPhases;
 import org.apache.maven.model.Dependency;
 import org.apache.maven.model.Plugin;
 import org.apache.maven.plugin.MojoExecution;
@@ -228,7 +229,17 @@ class BuildPlanCreatorTest {
     private BuildPlan calculateLifecycleMappings(Map<MavenProject, List<MavenProject>> projects, String phase) {
         DefaultLifecycleRegistry lifecycles = new DefaultLifecycleRegistry(Collections.emptyList());
         BuildPlanExecutor builder = new BuildPlanExecutor(
-                null, null, null, null, null, null, null, null, lifecycles, Collections.emptyList());
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                lifecycles,
+                Collections.emptyList(),
+                new ReactorHookPhases());
         BuildPlanExecutor.BuildContext context = builder.new BuildContext();
         return context.calculateLifecycleMappings(projects, phase);
     }
@@ -502,7 +513,17 @@ class BuildPlanCreatorTest {
         // "initialize" ends well before "ready" in the lifecycle.
         DefaultLifecycleRegistry lifecycles = new DefaultLifecycleRegistry(Collections.emptyList());
         BuildPlanExecutor.BuildContext context = new BuildPlanExecutor(
-                null, null, null, null, null, null, null, null, lifecycles, Collections.emptyList())
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                lifecycles,
+                Collections.emptyList(),
+                new ReactorHookPhases())
         .new BuildContext();
 
         BuildPlan plan = context.calculateLifecycleMappings(projects, "initialize");
@@ -584,7 +605,17 @@ class BuildPlanCreatorTest {
 
         DefaultLifecycleRegistry lifecycles = new DefaultLifecycleRegistry(Collections.emptyList());
         BuildPlanExecutor.BuildContext context = new BuildPlanExecutor(
-                null, null, null, null, null, null, null, null, lifecycles, Collections.emptyList())
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                lifecycles,
+                Collections.emptyList(),
+                new ReactorHookPhases())
         .new BuildContext();
 
         BuildPlan plan = context.calculateLifecycleMappings(projects, "initialize");

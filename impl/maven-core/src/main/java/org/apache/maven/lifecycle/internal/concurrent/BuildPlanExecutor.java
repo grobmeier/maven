@@ -82,6 +82,7 @@ import org.apache.maven.lifecycle.internal.MojoDescriptorCreator;
 import org.apache.maven.lifecycle.internal.MojoExecutor;
 import org.apache.maven.lifecycle.internal.ReactorBuildStatus;
 import org.apache.maven.lifecycle.internal.ReactorContext;
+import org.apache.maven.lifecycle.internal.ReactorHookPhases;
 import org.apache.maven.lifecycle.internal.Task;
 import org.apache.maven.lifecycle.internal.TaskSegment;
 import org.apache.maven.model.InputLocation;
@@ -177,6 +178,7 @@ public class BuildPlanExecutor {
     private final LifecycleRegistry lifecycles;
 
     private final List<LifecycleProcessor> lifecycleProcessors;
+    private final ReactorHookPhases hookPhases;
 
     private volatile List<Lifecycle> processedLifecyclesCache;
 
@@ -192,7 +194,8 @@ public class BuildPlanExecutor {
             MavenPluginManager mavenPluginManager,
             MojoDescriptorCreator mojoDescriptorCreator,
             LifecycleRegistry lifecycles,
-            List<LifecycleProcessor> lifecycleProcessors) {
+            List<LifecycleProcessor> lifecycleProcessors,
+            ReactorHookPhases hookPhases) {
         this.mojoExecutor = mojoExecutor;
         this.eventCatapult = eventCatapult;
         this.projectExecutionListener = new CompoundProjectExecutionListener(listeners);
@@ -202,6 +205,7 @@ public class BuildPlanExecutor {
         this.mavenPluginManager = mavenPluginManager;
         this.mojoDescriptorCreator = mojoDescriptorCreator;
         this.lifecycles = lifecycles;
+        this.hookPhases = hookPhases;
         this.lifecycleProcessors = lifecycleProcessors != null ? lifecycleProcessors : Collections.emptyList();
     }
 
@@ -948,6 +952,9 @@ public class BuildPlanExecutor {
         void bindProjectMojos(MavenProject project) {
             for (Plugin plugin : project.getBuild().getPlugins()) {
                 for (PluginExecution execution : plugin.getExecutions()) {
+                    if (hookPhases.isReactorHookPhase(execution.getPhase())) {
+                        continue;
+                    }
                     for (String goal : execution.getGoals()) {
                         MojoDescriptor mojoDescriptor = getMojoDescriptor(project, plugin, goal);
                         String phase = execution.getPhase() != null ? execution.getPhase() : mojoDescriptor.getPhase();

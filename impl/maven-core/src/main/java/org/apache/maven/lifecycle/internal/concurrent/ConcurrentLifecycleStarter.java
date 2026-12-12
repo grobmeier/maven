@@ -41,6 +41,7 @@ import org.apache.maven.lifecycle.internal.MojoDescriptorCreator;
 import org.apache.maven.lifecycle.internal.PhaseId;
 import org.apache.maven.lifecycle.internal.ReactorBuildStatus;
 import org.apache.maven.lifecycle.internal.ReactorContext;
+import org.apache.maven.lifecycle.internal.ReactorLifecycleHooks;
 import org.apache.maven.lifecycle.internal.TaskSegment;
 import org.apache.maven.plugin.descriptor.MojoDescriptor;
 import org.apache.maven.project.MavenProject;
@@ -61,17 +62,20 @@ public class ConcurrentLifecycleStarter implements LifecycleStarter {
     private final DefaultLifecycles defaultLifeCycles;
     private final BuildPlanExecutor executor;
     private final MojoDescriptorCreator mojoDescriptorCreator;
+    private final ReactorLifecycleHooks reactorHooks;
 
     @Inject
     public ConcurrentLifecycleStarter(
             ExecutionEventCatapult eventCatapult,
             DefaultLifecycles defaultLifeCycles,
             BuildPlanExecutor executor,
-            MojoDescriptorCreator mojoDescriptorCreator) {
+            MojoDescriptorCreator mojoDescriptorCreator,
+            ReactorLifecycleHooks reactorHooks) {
         this.eventCatapult = eventCatapult;
         this.defaultLifeCycles = defaultLifeCycles;
         this.executor = executor;
         this.mojoDescriptorCreator = mojoDescriptorCreator;
+        this.reactorHooks = reactorHooks;
     }
 
     @Override
@@ -105,7 +109,7 @@ public class ConcurrentLifecycleStarter implements LifecycleStarter {
             ReactorBuildStatus reactorBuildStatus = new ReactorBuildStatus(session.getProjectDependencyGraph());
             ReactorContext reactorContext =
                     new ReactorContext(session.getResult(), oldContextClassLoader, reactorBuildStatus);
-            executor.execute(session, reactorContext, taskSegments);
+            reactorHooks.execute(session, taskSegments, () -> executor.execute(session, reactorContext, taskSegments));
 
         } catch (Exception e) {
             session.getResult().addException(e);

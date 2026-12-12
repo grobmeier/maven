@@ -42,6 +42,7 @@ import org.apache.maven.lifecycle.internal.LifecycleTask;
 import org.apache.maven.lifecycle.internal.MojoDescriptorCreator;
 import org.apache.maven.lifecycle.internal.ReactorBuildStatus;
 import org.apache.maven.lifecycle.internal.ReactorContext;
+import org.apache.maven.lifecycle.internal.ReactorHookPhases;
 import org.apache.maven.lifecycle.internal.TaskSegment;
 import org.apache.maven.lifecycle.internal.stub.ExecutionEventCatapultStub;
 import org.apache.maven.model.Plugin;
@@ -564,7 +565,8 @@ class BuildPlanExecutorTest {
                 null,
                 descriptors,
                 new DefaultLifecycleRegistry(Collections.emptyList()),
-                Collections.emptyList());
+                Collections.emptyList(),
+                new ReactorHookPhases());
     }
 
     /**
@@ -803,14 +805,25 @@ class BuildPlanExecutorTest {
                 null,
                 null,
                 new DefaultLifecycleRegistry(Collections.emptyList()),
-                Collections.emptyList());
+                Collections.emptyList(),
+                new ReactorHookPhases());
     }
 
     @SuppressWarnings("checkstyle:UnusedLocalVariable")
     private BuildPlan calculateLifecycleMappings(Map<MavenProject, List<MavenProject>> projects, String phase) {
         DefaultLifecycleRegistry lifecycles = new DefaultLifecycleRegistry(Collections.emptyList());
         BuildPlanExecutor builder = new BuildPlanExecutor(
-                null, null, null, null, null, null, null, null, lifecycles, Collections.emptyList());
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                lifecycles,
+                Collections.emptyList(),
+                new ReactorHookPhases());
         BuildPlanExecutor.BuildContext context = builder.new BuildContext();
         return context.calculateLifecycleMappings(projects, phase);
     }

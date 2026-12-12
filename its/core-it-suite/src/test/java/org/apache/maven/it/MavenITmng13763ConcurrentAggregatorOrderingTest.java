@@ -18,11 +18,14 @@
  */
 package org.apache.maven.it;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.ZipFile;
 
 import org.junit.jupiter.api.Test;
 
@@ -74,6 +77,133 @@ class MavenITmng13763ConcurrentAggregatorOrderingTest extends AbstractMavenInteg
                 executions.stream().filter(event -> !event.equals("contribute")).toList());
     }
 
+    @Test
+    void testPartialBuildWithRootRunsHooksAroundSelectedChild() throws Exception {
+        Path root = runPartialReactor(".,a,!b", List.of("start:root", "contribute", "finish:root"));
+        assertEquals("a=true b=false aa=false", Files.readString(root.resolve("target/aggregate-observed.txt")));
+    }
+
+    @Test
+    void testPartialBuildWithoutRootRunsOnlySelectedChild() throws Exception {
+        Path root = runPartialReactor("a", List.of("contribute"));
+        assertFalse(Files.exists(root.resolve("target/aggregate-observed.txt")));
+    }
+
+    @Test
+    void testConcurrentReactorHooksCollectTheSelectedChild() throws Exception {
+        verifyReactorHooksCollectTheSelectedChild("concurrent", "a");
+    }
+
+    @Test
+    void testMultithreadedReactorHooksCollectTheSelectedChild() throws Exception {
+        verifyReactorHooksCollectTheSelectedChild("multithreaded", "a");
+    }
+
+    @Test
+    void testDefaultBuilderReactorHooksCollectTheSelectedChild() throws Exception {
+        verifyReactorHooksCollectTheSelectedChild("singlethreaded", "a");
+    }
+
+    @Test
+    void testReactorHooksRunOnceWithTheRootSelected() throws Exception {
+        for (String builder : List.of("concurrent", "multithreaded", "singlethreaded")) {
+            verifyReactorHooksCollectTheSelectedChild(builder, ".,a,!b");
+        }
+    }
+
+    @Test
+    void testMultithreadedReactorHooksWaitForBothSelectedChildren() throws Exception {
+        Path root = createPartialReactor(reactorHooks());
+        Verifier verifier = partialBuild(root, "multithreaded", "a,b");
+        verifier.execute();
+        verifier.verifyErrorFreeLog();
+
+        assertEquals(List.of("start:root", "contribute", "contribute", "finish:root"), probeExecutions(verifier));
+        assertArchive(root, List.of("a", "b"));
+    }
+
+    @Test
+    void testFailedSelectedChildSkipsTheReactorArchive() throws Exception {
+        for (String builder : List.of("concurrent", "multithreaded", "singlethreaded")) {
+            Path root = createPartialReactor(reactorHooks());
+            Verifier verifier = partialBuild(root, builder, "a");
+            verifier.addCliArguments("--fail-at-end", "-DfailModule=a");
+            assertThrows(VerificationException.class, verifier::execute);
+            verifier.verifyTextInLog("Intentional failure in a");
+
+            assertEquals(List.of("start:root", "contribute"), probeExecutions(verifier));
+            assertFalse(Files.exists(root.resolve("target/contributions.zip")));
+        }
+    }
+
+    private void verifyReactorHooksCollectTheSelectedChild(String builder, String projects) throws Exception {
+        Path root = createPartialReactor(reactorHooks());
+        Verifier verifier = partialBuild(root, builder, projects);
+        verifier.execute();
+        verifier.verifyErrorFreeLog();
+
+        assertEquals(List.of("start:root", "contribute", "finish:root"), probeExecutions(verifier));
+        assertArchive(root, List.of("a"));
+    }
+
+    private Path runPartialReactor(String projects, List<String> expectedExecutions) throws Exception {
+        Path root = createPartialReactor(execution("start", "before:all", "aggregate", "")
+                + execution("finish", "after:all", "aggregate", ""));
+        Verifier verifier = partialBuild(root, "concurrent", projects);
+        verifier.execute();
+        verifier.verifyErrorFreeLog();
+
+        assertEquals("a", Files.readString(root.resolve("a/target/touched.txt")));
+        assertFalse(Files.exists(root.resolve("b/target/touched.txt")));
+        assertEquals(expectedExecutions, probeExecutions(verifier));
+        return root;
+    }
+
+    private Path createPartialReactor(String hooks) throws Exception {
+        Path root = preparePlugin().resolve("partial-reactor");
+        project(
+                root,
+                "",
+                "<artifactId>root</artifactId><modules><module>a</module><module>b</module></modules>"
+                        + plugin(VERSION, "<inherited>false</inherited>", hooks));
+        for (String child : List.of("a", "b")) {
+            project(
+                    root.resolve(child),
+                    parent("root", "../pom.xml"),
+                    "<artifactId>" + child + "</artifactId>"
+                            + plugin(VERSION, "", execution("contribute", "package", "touch", "")));
+        }
+
+        return root;
+    }
+
+    private Verifier partialBuild(Path root, String builder, String projects) throws Exception {
+        Verifier verifier = newVerifier(root);
+        if (!"singlethreaded".equals(builder)) {
+            verifier.addCliArguments("--builder", builder, "-T2");
+        }
+        verifier.addCliArguments("--projects=" + projects, "package");
+        return verifier;
+    }
+
+    private String reactorHooks() {
+        return execution("start", "before:reactor", "aggregate", "")
+                + execution("finish", "after:reactor", "archive", "");
+    }
+
+    private void assertArchive(Path root, List<String> projects) throws IOException {
+        try (ZipFile zip = new ZipFile(root.resolve("target/contributions.zip").toFile())) {
+            assertEquals(
+                    projects.stream().map(project -> project + "/touched.txt").toList(),
+                    zip.stream().map(entry -> entry.getName()).sorted().toList());
+            for (String project : projects) {
+                try (var input = zip.getInputStream(zip.getEntry(project + "/touched.txt"))) {
+                    assertEquals(project, new String(input.readAllBytes(), StandardCharsets.UTF_8));
+                }
+            }
+        }
+    }
+
     private List<String> runInheritanceBuild(String fixture, boolean declareChildHooks) throws Exception {
         Path root = preparePlugin().resolve(fixture);
         String hooks = execution("start", "before:all", "aggregate", "")
@@ -100,7 +230,11 @@ class MavenITmng13763ConcurrentAggregatorOrderingTest extends AbstractMavenInteg
 
         assertEquals("a", Files.readString(root.resolve("a/target/touched.txt")));
         assertEquals("b", Files.readString(root.resolve("b/target/touched.txt")));
-        Pattern executionHeader = Pattern.compile(":(?:aggregate|touch) \\((start|contribute|finish)\\) @ (\\S+) ---$");
+        return probeExecutions(verifier);
+    }
+
+    private List<String> probeExecutions(Verifier verifier) throws IOException {
+        Pattern executionHeader = Pattern.compile(":(?:aggregate|archive|touch) \\((start|contribute|finish)\\) @ (\\S+) ---$");
         return verifier.loadLogLines().stream()
                 .map(executionHeader::matcher)
                 .filter(Matcher::find)

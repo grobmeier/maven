@@ -404,7 +404,9 @@ class DefaultLifecycleStarterAggregationTest {
             BuilderCommon common = new BuilderCommon(new LifecycleDebugLogger(), calculator, catapult);
             moduleBuilder = new LifecycleModuleBuilder(
                     executor, common, catapult, List.of(listener), mock(TransformerManager.class));
-            builders.put("singlethreaded", new SingleThreadedBuilder(moduleBuilder));
+            ReactorLifecycleHooks reactorHooks = new ReactorLifecycleHooks(
+                    calculator, mock(LifecyclePluginResolver.class), executor, new ReactorHookPhases());
+            builders.put("singlethreaded", new SingleThreadedBuilder(moduleBuilder, reactorHooks));
             starter = new DefaultLifecycleStarter(
                     catapult,
                     mock(DefaultLifecycles.class),

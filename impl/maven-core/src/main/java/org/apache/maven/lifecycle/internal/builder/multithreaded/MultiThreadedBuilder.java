@@ -46,6 +46,7 @@ import org.apache.maven.lifecycle.internal.ProjectBuildList;
 import org.apache.maven.lifecycle.internal.ProjectSegment;
 import org.apache.maven.lifecycle.internal.ReactorBuildStatus;
 import org.apache.maven.lifecycle.internal.ReactorContext;
+import org.apache.maven.lifecycle.internal.ReactorLifecycleHooks;
 import org.apache.maven.lifecycle.internal.TaskSegment;
 import org.apache.maven.lifecycle.internal.builder.Builder;
 import org.apache.maven.project.MavenProject;
@@ -71,10 +72,12 @@ public class MultiThreadedBuilder implements Builder {
     private final Logger logger = LoggerFactory.getLogger(getClass());
 
     private final LifecycleModuleBuilder lifecycleModuleBuilder;
+    private final ReactorLifecycleHooks reactorHooks;
 
     @Inject
-    public MultiThreadedBuilder(LifecycleModuleBuilder lifecycleModuleBuilder) {
+    public MultiThreadedBuilder(LifecycleModuleBuilder lifecycleModuleBuilder, ReactorLifecycleHooks reactorHooks) {
         this.lifecycleModuleBuilder = lifecycleModuleBuilder;
+        this.reactorHooks = reactorHooks;
     }
 
     @Override
@@ -85,6 +88,23 @@ public class MultiThreadedBuilder implements Builder {
             List<TaskSegment> taskSegments,
             ReactorBuildStatus reactorBuildStatus)
             throws ExecutionException, InterruptedException {
+        try {
+            reactorHooks.execute(session, taskSegments,
+                    () -> buildProjects(session, reactorContext, projectBuilds, taskSegments, reactorBuildStatus));
+        } catch (ExecutionException | InterruptedException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ExecutionException(e);
+        }
+    }
+
+    private void buildProjects(
+            MavenSession session,
+            ReactorContext reactorContext,
+            ProjectBuildList projectBuilds,
+            List<TaskSegment> taskSegments,
+            ReactorBuildStatus reactorBuildStatus)
+            throws InterruptedException {
         int nThreads = Math.min(
                 session.getRequest().getDegreeOfConcurrency(),
                 session.getProjects().size());

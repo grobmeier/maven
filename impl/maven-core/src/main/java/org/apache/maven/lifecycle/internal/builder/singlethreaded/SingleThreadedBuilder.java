@@ -23,6 +23,7 @@ import javax.inject.Named;
 import javax.inject.Singleton;
 
 import java.util.List;
+import java.util.concurrent.ExecutionException;
 import java.util.stream.StreamSupport;
 
 import org.apache.maven.execution.BuildSuccess;
@@ -34,6 +35,7 @@ import org.apache.maven.lifecycle.internal.ProjectBuildList;
 import org.apache.maven.lifecycle.internal.ProjectSegment;
 import org.apache.maven.lifecycle.internal.ReactorBuildStatus;
 import org.apache.maven.lifecycle.internal.ReactorContext;
+import org.apache.maven.lifecycle.internal.ReactorLifecycleHooks;
 import org.apache.maven.lifecycle.internal.RootAggregatorExecutionPlan;
 import org.apache.maven.lifecycle.internal.TaskSegment;
 import org.apache.maven.lifecycle.internal.builder.Builder;
@@ -51,14 +53,33 @@ import org.apache.maven.project.MavenProject;
 @Singleton
 public class SingleThreadedBuilder implements Builder {
     private final LifecycleModuleBuilder lifecycleModuleBuilder;
+    private final ReactorLifecycleHooks reactorHooks;
 
     @Inject
-    public SingleThreadedBuilder(LifecycleModuleBuilder lifecycleModuleBuilder) {
+    public SingleThreadedBuilder(LifecycleModuleBuilder lifecycleModuleBuilder, ReactorLifecycleHooks reactorHooks) {
         this.lifecycleModuleBuilder = lifecycleModuleBuilder;
+        this.reactorHooks = reactorHooks;
     }
 
     @Override
     public void build(
+            MavenSession session,
+            ReactorContext reactorContext,
+            ProjectBuildList projectBuilds,
+            List<TaskSegment> taskSegments,
+            ReactorBuildStatus reactorBuildStatus)
+            throws ExecutionException, InterruptedException {
+        try {
+            reactorHooks.execute(session, taskSegments,
+                    () -> buildProjects(session, reactorContext, projectBuilds, taskSegments, reactorBuildStatus));
+        } catch (ExecutionException | InterruptedException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ExecutionException(e);
+        }
+    }
+
+    private void buildProjects(
             MavenSession session,
             ReactorContext reactorContext,
             ProjectBuildList projectBuilds,
